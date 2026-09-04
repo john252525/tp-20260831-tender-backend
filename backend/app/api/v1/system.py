@@ -1,6 +1,5 @@
 import time
 from contextlib import suppress
-import redis.asyncio as redis
 from fastapi import APIRouter, Request
 from sqlalchemy import text
 from app.core.config import settings
@@ -20,14 +19,11 @@ async def health(request: Request):
         db_status = 'unhealthy'
 
     redis_status = 'healthy'
-    r = redis.from_url(settings.redis_url)
+    redis_client = request.app.state.redis
     try:
-        await r.ping()
+        await redis_client.ping()
     except Exception:
         redis_status = 'unhealthy'
-    finally:
-        with suppress(Exception):
-            await r.aclose()
 
     uptime = int(time.time() - request.app.state.start_time)
     return {

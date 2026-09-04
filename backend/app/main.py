@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import time
+import redis.asyncio as redis
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +21,11 @@ logger = structlog.get_logger()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.start_time = time.time()
+    # Создаём Redis-клиент и сохраняем в app.state
+    app.state.redis = redis.from_url(settings.redis_url)
     yield
+    # Закрываем Redis при остановке приложения
+    await app.state.redis.aclose()
 
 app = FastAPI(
     title='Тендерный конвейер API',

@@ -7,16 +7,14 @@ from alembic import context
 
 from app.core.config import settings
 from app.core.database import Base
-from app.models import api_token, setting, category
+# Импортируем все модели, включая Decision
+from app.models import api_token, setting, category, task, tender_source, tender, tender_document, tender_position, tender_requirements, tender_status_history, supplier, lot_supplier, communication, commercial_offer, decision
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
-
-# Импортируем модели для регистрации в метаданных
-# (уже импортированы выше)
 
 def get_url():
     return f'postgresql+asyncpg://{settings.postgres_user}:{settings.postgres_password}@{settings.postgres_host}:{settings.postgres_port}/{settings.postgres_db}'

@@ -1,5 +1,4 @@
 import time
-from collections import defaultdict, deque
 from datetime import datetime, timezone
 import structlog
 from starlette.responses import JSONResponse
@@ -51,19 +50,16 @@ class TokenAuthMiddleware:
                 await response(scope, receive, send)
                 return
 
-            # Обновляем last_used_at не чаще одного раза в минуту
             if api_token.last_used_at is None or (now - api_token.last_used_at).total_seconds() > 60:
                 api_token.last_used_at = now
                 await session.commit()
 
-            # Логируем обращение
             try:
                 structlog.contextvars.bind_contextvars(api_token_id=str(api_token.id))
                 logger.info('api_token.request', path=path)
             finally:
                 structlog.contextvars.unbind_contextvars('api_token_id')
 
-            # Кладём в scope минимально необходимые данные
             scope['api_token_id'] = str(api_token.id)
             scope['api_token_rate_limit'] = api_token.rate_limit_per_minute
 
@@ -74,9 +70,10 @@ class TokenAuthMiddleware:
         return JSONResponse(content, status_code=status_code)
 
 class RateLimitMiddleware:
+    """Rate limiting middleware, использующий Redis для хранения счётчиков."""
+
     def __init__(self, app):
         self.app = app
-        self.requests = defaultdict(deque)
 
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':
@@ -98,18 +95,27 @@ class RateLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Получаем лимит из scope, установленный TokenAuthMiddleware
         rate_limit = scope.get('api_token_rate_limit', 60)
 
-        now = time.time()
-        dq = self.requests[token]
-        while dq and now - dq[0] > 60:
-            dq.popleft()
-        if len(dq) >= rate_limit:
-            response = self._error_response(429, 'RATE_LIMITED', 'Rate limit exceeded')
-            await response(scope, receive, send)
+        # Получаем Redis-клиент из app.state (устанавливается в lifespan)
+        redis_client = getattr(self.app.state, 'redis', None)
+        if redis_client is None:
+            # Если Redis недоступен, пропускаем лимит (или можно вернуть ошибку)
+            await self.app(scope, receive, send)
             return
-        dq.append(now)
+
+        key = f'rate_limit:{token}'
+        try:
+            current = await redis_client.incr(key)
+            if current == 1:
+                await redis_client.expire(key, 60)
+            if current > rate_limit:
+                response = self._error_response(429, 'RATE_LIMITED', 'Rate limit exceeded')
+                await response(scope, receive, send)
+                return
+        except Exception as exc:
+            logger.error('rate_limit.redis_error', error=str(exc))
+            # При ошибке Redis пропускаем запрос
 
         await self.app(scope, receive, send)
 

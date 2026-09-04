@@ -9,7 +9,6 @@ branch_labels = None
 depends_on = None
 
 def upgrade() -> None:
-    # Расширение для pgvector
     op.execute('CREATE EXTENSION IF NOT EXISTS vector')
 
     op.create_table(
@@ -25,7 +24,6 @@ def upgrade() -> None:
         sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now(), onupdate=sa.func.now()),
         sa.PrimaryKeyConstraint('id'),
     )
-    # Уникальный индекс по токену
     op.create_index('idx_api_tokens_token', 'api_tokens', ['token'], unique=True)
 
     op.create_table(
@@ -70,7 +68,11 @@ def upgrade() -> None:
     )
     op.create_index('idx_categories_parent_id', 'categories', ['parent_id'])
     op.create_index('idx_categories_is_active', 'categories', ['is_active'])
-    op.create_index('idx_categories_embedding', 'categories', ['embedding'], postgresql_using='ivfflat')
+    # Создаём ivfflat индекс через сырой SQL для надёжности
+    op.execute(
+        "CREATE INDEX idx_categories_embedding ON categories "
+        "USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);"
+    )
 
 def downgrade() -> None:
     op.drop_table('categories')

@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     imap_port: int = 993
     imap_user: str = ''
     imap_password: str = ''
+    imap_use_ssl: bool = True
 
     telegram_bot_token: str = ''
 

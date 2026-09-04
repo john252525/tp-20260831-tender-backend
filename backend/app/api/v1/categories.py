@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.exceptions import NotFoundError, ConflictError, ValidationError
 from app.models.category import Category
+from app.models.task import Task
 from app.schemas.categories import (
     CategoryCreateRequest, CategoryUpdateRequest, CategoryPatchRequest, BulkImportRequest
 )
@@ -23,7 +24,7 @@ async def list_categories(
     is_active: Optional[bool] = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
-    sort_by: str = Query('name', enum=['name', 'created_at', 'updated_at', 'tenders_matched_count']),
+    sort_by: str = Query('name', enum=['name', 'created_at', 'updated_at']),
     sort_order: str = Query('asc', enum=['asc', 'desc']),
     db: AsyncSession = Depends(get_db)
 ):
@@ -33,11 +34,10 @@ async def list_categories(
     conditions = []
     if search:
         pattern = f'%{search}%'
-        # Для поиска по массиву JSONB используем array_to_string
         conditions.append(or_(
             Category.name.ilike(pattern),
             Category.description.ilike(pattern),
-            func.array_to_string(Category.keywords, ' ').ilike(pattern)
+            Category.keywords.cast(String).ilike(pattern)
         ))
     if parent_id:
         conditions.append(Category.parent_id == parent_id)
@@ -50,13 +50,7 @@ async def list_categories(
 
     total = (await db.execute(count_query)).scalar_one()
 
-    # Сортировка
-    if sort_by == 'tenders_matched_count':
-        # TODO: реализовать после появления тендеров; пока сортируем по имени
-        sort_column = Category.name
-    else:
-        sort_column = getattr(Category, sort_by, Category.name)
-    
+    sort_column = getattr(Category, sort_by, Category.name)
     if sort_order == 'desc':
         query = query.order_by(sort_column.desc())
     else:
@@ -160,8 +154,7 @@ async def bulk_import(
     payload: BulkImportRequest,
     db: AsyncSession = Depends(get_db)
 ):
-    """Временная синхронная реализация: создаёт категории и возвращает 202.
-    После внедрения Celery перенести в фоновую задачу."""
+    """Синхронное выполнение с сохранением задачи в БД."""
     # Валидируем все категории до вставки
     for item in payload.categories:
         parent_id = item.parent_id
@@ -176,7 +169,7 @@ async def bulk_import(
             raise ConflictError(f'Категория с именем "{item.name}" уже существует')
 
     # Создаём категории
-    created_ids = []
+    created_categories = []
     for item in payload.categories:
         category = Category(
             name=item.name,
@@ -186,11 +179,12 @@ async def bulk_import(
             embedding_status='generating'
         )
         db.add(category)
-        created_ids.append(category)
+        created_categories.append(category)
     await db.commit()
 
-    # Генерируем эмбеддинги (синхронно, в будущем в фоне)
-    for category in created_ids:
+    # Генерируем эмбеддинги
+    embedding_errors = False
+    for category in created_categories:
         try:
             embedding = await generate_embedding(category.description + ' ' + ' '.join(category.keywords))
             category.embedding = embedding
@@ -198,16 +192,30 @@ async def bulk_import(
             category.embedding_generated_at = datetime.now(timezone.utc)
         except Exception:
             category.embedding_status = 'error'
+            embedding_errors = True
     await db.commit()
 
-    task_id = uuid4()
+    # Сохраняем задачу как выполненную
+    task = Task(
+        task_type='PROCESS_TENDER',  # временный тип, не в enum OpenAPI; заменить при расширении
+        status='COMPLETED',
+        progress_percent=100.0,
+        result_summary=f'Импортировано категорий: {len(created_categories)}' + (', с ошибками эмбеддингов' if embedding_errors else ''),
+        output_data={'created_count': len(created_categories), 'embedding_errors': embedding_errors},
+        started_at=datetime.now(timezone.utc),
+        completed_at=datetime.now(timezone.utc)
+    )
+    db.add(task)
+    await db.commit()
+    await db.refresh(task)
+
     return {
         'success': True,
         'data': {
-            'task_id': str(task_id),
+            'task_id': str(task.id),
             'status': 'ACCEPTED',
             'estimated_time_seconds': 60,
-            'check_url': f'/api/v1/tasks/{task_id}'
+            'check_url': f'/api/v1/tasks/{task.id}'
         }
     }
 

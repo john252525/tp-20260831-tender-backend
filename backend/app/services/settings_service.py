@@ -4,8 +4,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.setting import Setting, SettingHistory
 
-# Вставка дефолтов происходит через миграцию 002_seed_settings
-
 async def get_all_settings(db: AsyncSession) -> Dict[str, Dict[str, Any]]:
     result = await db.execute(select(Setting))
     settings = result.scalars().all()
@@ -64,7 +62,8 @@ async def replace_section_settings(db: AsyncSession, section: str, data: Dict[st
             old_value=s.value,
             new_value=None
         ))
-        await db.delete(s)
+        # Исправлено: db.delete синхронный
+        db.delete(s)
 
     await db.commit()
     result = await db.execute(select(Setting).where(Setting.section == section))
