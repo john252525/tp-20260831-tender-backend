@@ -18,7 +18,9 @@ class Settings(BaseSettings):
     llm_api_base: str = 'https://api.openai.com/v1'
     llm_model_chat: str = 'gpt-4o-mini'
     llm_model_embedding: str = 'text-embedding-3-small'
-    llm_embedding_dimensions: int = 1536
+    llm_embedding_dimensions: int = 768
+    embedding_service_url: str = 'http://ollama:11434'
+    search_api_url: str = 'https://2222.apitter.com/search/api.php'
 
     google_search_api_key: str = ''
     google_search_cx: str = ''

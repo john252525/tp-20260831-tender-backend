@@ -97,8 +97,9 @@ class RateLimitMiddleware:
 
         rate_limit = scope.get('api_token_rate_limit', 60)
 
-        # Получаем Redis-клиент из app.state (устанавливается в lifespan)
-        redis_client = getattr(self.app.state, 'redis', None)
+        # Получаем Redis-клиент из корневого app.state (scope.app), не из self.app
+        root_app = scope.get('app')
+        redis_client = getattr(getattr(root_app, 'state', None), 'redis', None)
         if redis_client is None:
             # Если Redis недоступен, пропускаем лимит (или можно вернуть ошибку)
             await self.app(scope, receive, send)

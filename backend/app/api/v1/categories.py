@@ -121,7 +121,9 @@ async def create_category(
     )
     db.add(category)
     await db.commit()
-    await db.refresh(category)
+
+    result = await db.execute(select(Category).where(Category.id == category.id))
+    category = result.scalar_one()
 
     try:
         embedding = await generate_embedding(category.description + ' ' + ' '.join(category.keywords))
@@ -250,7 +252,7 @@ async def get_category(category_id: UUID, db: AsyncSession = Depends(get_db)):
             'children': children_data,
             'is_active': category.is_active,
             'embedding_status': category.embedding_status,
-            'embedding_dimensions': 1536 if category.embedding else None,
+            'embedding_dimensions': 1536 if category.embedding is not None else None,
             'embedding_generated_at': category.embedding_generated_at.isoformat() if category.embedding_generated_at else None,
             'tenders_matched_count': 0,
             'created_at': category.created_at.isoformat(),

@@ -38,10 +38,8 @@ async def search_suppliers_for_tender(
     queries = await _generate_search_queries(tender, positions)
 
     all_found = []
-
-    if 'google' in channels:
-        all_found.extend(await _search_google(queries))
-
+    if 'google' in channels or 'external' in channels:
+        all_found.extend(await _search_external(queries))
     if 'internal_db' in channels:
         all_found.extend(await _search_internal(tender, positions, db))
 
@@ -50,6 +48,7 @@ async def search_suppliers_for_tender(
     after_dedup = len(deduped)
     prioritized = _prioritize(deduped, priority_order)
     after_priority_filter = len(prioritized)
+
     top_results = prioritized[:max_suppliers]
 
     return {
@@ -77,29 +76,25 @@ async def _generate_search_queries(tender: Tender, positions: List[TenderPositio
             queries.append(f'{title} оптом')
     return queries[:10]
 
-async def _search_google(queries: List[str]) -> List[Dict[str, Any]]:
-    """Выполняет поиск через Google Custom Search API и возвращает список кандидатов."""
-    if not settings.google_search_api_key or not settings.google_search_cx:
-        logger.warning('supplier_search.google_keys_missing')
+async def _search_external(queries: List[str]) -> List[Dict[str, Any]]:
+    """Выполняет поиск через внешний API (2222.apitter.com) и возвращает кандидатов."""
+    if not settings.search_api_url:
+        logger.warning('supplier_search.search_api_url_missing')
         return []
 
     candidates = []
-    base_url = 'https://www.googleapis.com/customsearch/v1'
     async with httpx.AsyncClient(timeout=30.0) as client:
         for query in queries[:3]:
-            params = {
-                'key': settings.google_search_api_key,
-                'cx': settings.google_search_cx,
-                'q': query,
-                'num': min(settings.google_search_max_results, 10),
-            }
             try:
-                response = await client.get(base_url, params=params)
+                response = await client.get(settings.search_api_url, params={'q': query})
                 response.raise_for_status()
                 data = response.json()
-                items = data.get('items', [])
+                if not data.get('success'):
+                    logger.warning('supplier_search.api_error', query=query, response=data)
+                    continue
+                items = data.get('results', [])
                 for item in items:
-                    url = item.get('link', '')
+                    url = item.get('url', '')
                     domain = _extract_domain(url)
                     if not domain:
                         continue
@@ -108,7 +103,7 @@ async def _search_google(queries: List[str]) -> List[Dict[str, Any]]:
                         'website': url,
                         'email': '',
                         'phone': '',
-                        'source': 'google',
+                        'source': 'google',  # сохраняем source google для совместимости
                         'relevance': 'medium',
                         'match_reason': f'Найден по запросу "{query}"',
                         'is_new': True,
@@ -118,7 +113,8 @@ async def _search_google(queries: List[str]) -> List[Dict[str, Any]]:
                         'domain': domain,
                     })
             except httpx.HTTPError as exc:
-                logger.warning('supplier_search.google_request_failed', query=query, error=str(exc))
+                logger.warning('supplier_search.external_request_failed', query=query, error=str(exc))
+
     return candidates
 
 async def _search_internal(tender: Tender, positions: List[TenderPosition], db: AsyncSession) -> List[Dict[str, Any]]:
@@ -134,6 +130,7 @@ async def _search_internal(tender: Tender, positions: List[TenderPosition], db: 
     conditions = []
     for kw in keywords:
         conditions.append(Supplier.tags.cast(String).ilike(f'%{kw}%'))
+
     if not conditions:
         return []
 

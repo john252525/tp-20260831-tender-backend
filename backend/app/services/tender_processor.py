@@ -229,7 +229,7 @@ async def _semantic_filter(tender: Tender, text: str, db: AsyncSession):
     best_score = 0.0
     best_category = None
     for cat in categories:
-        if cat.embedding:
+        if cat.embedding is not None and len(list(cat.embedding)) > 0:
             similarity = await cosine_similarity(list(tender_embedding), list(cat.embedding))
             if similarity > best_score:
                 best_score = similarity

@@ -2,24 +2,27 @@ import asyncio
 import re
 from datetime import datetime, timezone
 from uuid import UUID
-from celery import shared_task
+
+from app.workers.celery_app import celery_app
+from celery import Task  # noqa
 import structlog
 from sqlalchemy import select
 
-from app.core.database import AsyncSessionLocal
+from app.core.database import AsyncSessionLocal, engine
 from app.models.task import Task
-from app.services.tender_processor import process_tender
-from app.services.tender_sync_service import sync_tenders_from_source
-from app.services.supplier_search import search_suppliers_for_tender
-from app.services.cp_parser import parse_cp
-from app.services.email_service import receive_emails, send_email
-from app.services.template_rendering import render_template, build_cp_context
 from app.models.tender import Tender
 from app.models.tender_position import TenderPosition
 from app.models.lot_supplier import LotSupplier
 from app.models.supplier import Supplier
 from app.models.communication import Communication, CommunicationAttachment
 from app.models.commercial_offer import CommercialOffer
+
+from app.services.tender_processor import process_tender
+from app.services.tender_sync_service import sync_tenders_from_source
+from app.services.supplier_search import search_suppliers_for_tender
+from app.services.cp_parser import parse_cp
+from app.services.email_service import receive_emails, send_email
+from app.services.template_rendering import render_template, build_cp_context
 from app.services.settings_service import get_section_settings
 from app.services.file_generator import generate_positions_excel
 from app.services.s3_service import s3_service
@@ -38,12 +41,11 @@ async def _update_task(task_id: str, **kwargs):
             await session.commit()
 
 def normalize_message_id(msg_id: str) -> str:
-    """Убирает угловые скобки и пробелы для сравнения Message-ID."""
     if not msg_id:
         return ''
     return msg_id.strip().strip('<>').strip()
 
-@shared_task
+@celery_app.task
 def process_tender_task(task_id: str):
     async def _run():
         await _update_task(task_id, status='IN_PROGRESS', started_at=datetime.now(timezone.utc))
@@ -58,9 +60,14 @@ def process_tender_task(task_id: str):
         except Exception as exc:
             logger.error('celery.process_tender_failed', task_id=task_id, error=str(exc))
             await _update_task(task_id, status='FAILED', error_message=str(exc), completed_at=datetime.now(timezone.utc))
-    asyncio.run(_run())
+    async def _runner():
+        try:
+            await _run()
+        finally:
+            await engine.dispose()
+    asyncio.run(_runner())
 
-@shared_task
+@celery_app.task
 def sync_tenders_task(task_id: str):
     async def _run():
         await _update_task(task_id, status='IN_PROGRESS', started_at=datetime.now(timezone.utc))
@@ -71,13 +78,32 @@ def sync_tenders_task(task_id: str):
                     raise ValueError('Task or entity_id not found')
                 source_id = task.entity_id
                 created = await sync_tenders_from_source(source_id, session)
+                # Автозапуск обработки новых тендеров
+                for tender in created:
+                    process_task = Task(
+                        task_type='PROCESS_TENDER',
+                        status='PENDING',
+                        entity_type='tender',
+                        entity_id=tender.id,
+                        progress_percent=0.0,
+                        input_data={'tender_id': str(tender.id)}
+                    )
+                    session.add(process_task)
+                    await session.flush()
+                    celery_proc = process_tender_task.delay(str(process_task.id))
+                    process_task.celery_task_id = celery_proc.id
             await _update_task(task_id, status='COMPLETED', progress_percent=100.0, completed_at=datetime.now(timezone.utc), result_summary=f'Импортировано: {len(created)}')
         except Exception as exc:
             logger.error('celery.sync_tenders_failed', task_id=task_id, error=str(exc))
             await _update_task(task_id, status='FAILED', error_message=str(exc), completed_at=datetime.now(timezone.utc))
-    asyncio.run(_run())
+    async def _runner():
+        try:
+            await _run()
+        finally:
+            await engine.dispose()
+    asyncio.run(_runner())
 
-@shared_task
+@celery_app.task
 def search_suppliers_task(task_id: str):
     async def _run():
         await _update_task(task_id, status='IN_PROGRESS', started_at=datetime.now(timezone.utc))
@@ -99,9 +125,14 @@ def search_suppliers_task(task_id: str):
         except Exception as exc:
             logger.error('celery.search_suppliers_failed', task_id=task_id, error=str(exc))
             await _update_task(task_id, status='FAILED', error_message=str(exc), completed_at=datetime.now(timezone.utc))
-    asyncio.run(_run())
+    async def _runner():
+        try:
+            await _run()
+        finally:
+            await engine.dispose()
+    asyncio.run(_runner())
 
-@shared_task
+@celery_app.task
 def send_communications_task(task_id: str):
     async def _run():
         await _update_task(task_id, status='IN_PROGRESS', started_at=datetime.now(timezone.utc))
@@ -192,9 +223,14 @@ def send_communications_task(task_id: str):
         except Exception as exc:
             logger.error('celery.send_communications_failed', task_id=task_id, error=str(exc))
             await _update_task(task_id, status='FAILED', error_message=str(exc), completed_at=datetime.now(timezone.utc))
-    asyncio.run(_run())
+    async def _runner():
+        try:
+            await _run()
+        finally:
+            await engine.dispose()
+    asyncio.run(_runner())
 
-@shared_task
+@celery_app.task
 def parse_cp_task(task_id: str):
     async def _run():
         await _update_task(task_id, status='IN_PROGRESS', started_at=datetime.now(timezone.utc))
@@ -211,9 +247,14 @@ def parse_cp_task(task_id: str):
         except Exception as exc:
             logger.error('celery.parse_cp_failed', task_id=task_id, error=str(exc))
             await _update_task(task_id, status='FAILED', error_message=str(exc), completed_at=datetime.now(timezone.utc))
-    asyncio.run(_run())
+    async def _runner():
+        try:
+            await _run()
+        finally:
+            await engine.dispose()
+    asyncio.run(_runner())
 
-@shared_task
+@celery_app.task
 def receive_emails_task():
     async def _run():
         async with AsyncSessionLocal() as session:
@@ -255,6 +296,7 @@ def receive_emails_task():
                 if not lot:
                     continue
 
+                is_cp = bool(msg.get('attachments')) or any(term in (msg.get('subject','') + ' ' + msg.get('body_text','')).lower() for term in ['кп','цена','цены','руб'])
                 comm = Communication(
                     lot_supplier_id=lot.id,
                     tender_id=lot.tender_id,
@@ -262,7 +304,7 @@ def receive_emails_task():
                     channel='email',
                     subject=msg.get('subject', ''),
                     body_text=msg.get('body_text', ''),
-                    message_type='cp_response' if (msg.get('attachments') or 'КП' in msg.get('subject','') or 'цена' in msg.get('body_text','').lower()) else 'other',
+                    message_type='cp_response' if is_cp else 'other',
                     external_id=msg.get('message_id', ''),
                     in_reply_to_external_id=raw_in_reply_to,
                     received_at=datetime.now(timezone.utc),
@@ -316,9 +358,14 @@ def receive_emails_task():
                     await session.commit()
 
             await session.commit()
-    asyncio.run(_run())
+    async def _runner():
+        try:
+            await _run()
+        finally:
+            await engine.dispose()
+    asyncio.run(_runner())
 
-@shared_task
+@celery_app.task
 def negotiate_task(task_id: str):
     async def _run():
         await _update_task(task_id, status='IN_PROGRESS', started_at=datetime.now(timezone.utc))
@@ -333,4 +380,9 @@ def negotiate_task(task_id: str):
         except Exception as exc:
             logger.error('celery.negotiate_failed', task_id=task_id, error=str(exc))
             await _update_task(task_id, status='FAILED', error_message=str(exc), completed_at=datetime.now(timezone.utc))
-    asyncio.run(_run())
+    async def _runner():
+        try:
+            await _run()
+        finally:
+            await engine.dispose()
+    asyncio.run(_runner())

@@ -16,6 +16,8 @@ celery_app.conf.update(
     enable_utc=True,
 )
 
+celery_app.set_default()
+
 celery_app.conf.beat_schedule = {
     'receive-emails-every-5-minutes': {
         'task': 'app.workers.tasks.receive_emails_task',

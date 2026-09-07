@@ -3,6 +3,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Set
+import re
 import structlog
 from openai import AsyncOpenAI
 from sqlalchemy import select, delete
@@ -18,6 +19,17 @@ from app.services.document_parser import extract_text
 from app.services.s3_service import s3_service
 
 logger = structlog.get_logger()
+
+def _extract_total_price_simple(text: str) -> float:
+    """Находит первую сумму в рублях в свободном тексте."""
+    m = re.search(r'([\d\s]+)\s*(?:руб|₽|р\.|rub|RUB)', text, re.IGNORECASE)
+    if m:
+        raw = m.group(1).replace(' ', '')
+        try:
+            return float(raw)
+        except ValueError:
+            pass
+    return 0.0
 
 async def _get_client() -> AsyncOpenAI:
     if not settings.llm_api_key:
@@ -221,6 +233,33 @@ async def parse_cp(cp_id: uuid.UUID, db: AsyncSession) -> bool:
 
     total_positions = len(tender_positions)
     coverage = (coverage_count / total_positions * 100) if total_positions > 0 else 0.0
+
+    # Fallback: если нет позиций, извлекаем общую стоимость из текста
+    if coverage == 0:
+        simple_total = _extract_total_price_simple(all_text)
+        if simple_total > 0:
+            total_cost = simple_total
+            delivery_cost = 0.0
+            total_cost_with_delivery = total_cost + delivery_cost
+            total_cost_with_all = total_cost_with_delivery + security_bid_cost + security_contract_cost
+            margin_absolute = nmck - total_cost_with_all
+            margin_percent = (margin_absolute / nmck * 100) if nmck > 0 else None
+            coverage = 100.0
+            # Создаём одну позицию, чтобы КП было полным
+            db.add(OfferPosition(
+                commercial_offer_id=cp_id,
+                tender_position_id=None,
+                supplier_name='Общая стоимость',
+                match_type='exact',
+                match_confidence=1.0,
+                price_per_unit=total_cost,
+                quantity_available=1,
+                delivery_days=None,
+                nds_included=True,
+                nds_rate=20,
+                total_price=total_cost,
+                notes='Извлечено из свободного текста ответа'
+            ))
 
     offer.total_cost = total_cost
     offer.delivery_cost = delivery_cost

@@ -20,7 +20,7 @@ class Category(Base, UUIDMixin, TimestampMixin):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     keywords: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     parent_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey('categories.id'), nullable=True)
-    embedding: Mapped[Optional[list]] = mapped_column(Vector(1536), nullable=True)
+    embedding: Mapped[Optional[list]] = mapped_column(Vector(768), nullable=True)
     embedding_status: Mapped[str] = mapped_column(String(20), nullable=False, default='generating')
     embedding_generated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

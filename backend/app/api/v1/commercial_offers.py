@@ -64,7 +64,7 @@ async def list_offers(
             'margin_absolute': float(offer.margin_absolute) if offer.margin_absolute is not None else None,
             'margin_percent': offer.margin_percent,
             'clarification_needed': offer.clarification_needed,
-            'received_at': offer.received_at.isoformat() if offer.received_at else None,
+            'received_at': offer.created_at.isoformat() if offer.created_at else None,
         })
     pages = (total + per_page - 1) // per_page
     return {'success': True, 'data': items, 'meta': {'page': page, 'per_page': per_page, 'total': total, 'pages': pages}}
@@ -122,7 +122,7 @@ async def get_offer(cp_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
             },
             'valid_until': offer.valid_until.isoformat() if offer.valid_until else None,
             'raw_text_snippet': offer.raw_text_snippet,
-            'received_at': offer.received_at.isoformat() if offer.received_at else None,
+            'received_at': offer.created_at.isoformat() if offer.created_at else None,
             'parsed_at': offer.parsed_at.isoformat() if offer.parsed_at else None,
         }
     }

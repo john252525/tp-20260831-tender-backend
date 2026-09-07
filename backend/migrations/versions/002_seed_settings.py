@@ -106,7 +106,7 @@ def upgrade() -> None:
             bind.execute(
                 sa.text('''
                     INSERT INTO settings (section, key, value, description, updated_at)
-                    VALUES (:section, :key, :value::jsonb, '', now())
+                    VALUES (:section, :key, CAST(:value AS JSONB), '', now())
                     ON CONFLICT (section, key) DO NOTHING
                 '''),
                 {'section': section, 'key': key, 'value': json.dumps(value, ensure_ascii=False)}

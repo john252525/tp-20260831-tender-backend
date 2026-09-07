@@ -19,6 +19,8 @@ class GosPlanClient:
         query: Optional[str] = None,
         published_after: Optional[str] = None,
         published_before: Optional[str] = None,
+        published_forpast: Optional[str] = None,
+        sort: Optional[str] = 'published_at_desc',
         region: Optional[int] = None,
         customer_inn: Optional[str] = None,
         limit: int = 20,
@@ -28,12 +30,17 @@ class GosPlanClient:
         params = {
             'limit': min(limit, 100),
             'skip': skip,
-            'published_after': published_after,
-            'published_before': published_before,
+            'sort': sort,
         }
+        if published_after is not None:
+            params['published_after'] = published_after
+        if published_before is not None:
+            params['published_before'] = published_before
+        if published_forpast is not None:
+            params['published_forpast'] = published_forpast
         if query:
             params['object_info'] = query
-        if region:
+        if region is not None:
             params['region'] = str(region)
         if customer_inn:
             params['customer'] = customer_inn

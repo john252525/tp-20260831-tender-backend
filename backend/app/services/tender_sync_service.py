@@ -7,6 +7,7 @@ import structlog
 
 from app.models.tender_source import TenderSource
 from app.models.tender import Tender
+from app.models.tender_document import TenderDocument
 from app.services.gosplan_client import GosPlanClient
 
 logger = structlog.get_logger()
@@ -41,8 +42,6 @@ async def sync_tenders_from_source(source_id: uuid.UUID, db: AsyncSession) -> Li
     try:
         if source.type == 'aggregator_api' and 'gosplan.info' in source.api_url:
             client = GosPlanClient(base_url=source.api_url)
-            since = source.last_sync_at or datetime.now(timezone.utc) - timedelta(days=30)
-            since_str = since.isoformat()
 
             config = source.config or {}
             page_size = int(config.get('page_size', 50))
@@ -54,9 +53,10 @@ async def sync_tenders_from_source(source_id: uuid.UUID, db: AsyncSession) -> Li
             while page_count < max_pages:
                 purchases = await client.search_purchases(
                     query=search_query,
-                    published_after=since_str,
+                    published_forpast='1y',
                     limit=page_size,
                     skip=skip,
+                    sort='published_at_desc',
                 )
                 if not purchases:
                     break
@@ -103,6 +103,24 @@ async def sync_tenders_from_source(source_id: uuid.UUID, db: AsyncSession) -> Li
                         status='NEW'
                     )
                     db.add(tender)
+                    await db.flush()  # получить tender.id
+
+                    # Загрузка документов
+                    docs = await client.get_purchase_documents(purchase_number)
+                    for doc in docs:
+                        doc_url = doc.get('url') or doc.get('link') or ''
+                        if not doc_url:
+                            continue
+                        filename = doc.get('filename') or doc.get('name') or doc_url.split('/')[-1]
+                        tender_doc = TenderDocument(
+                            tender_id=tender.id,
+                            filename=filename,
+                            mime_type=doc.get('mime_type', 'application/octet-stream'),
+                            source_url=doc_url,
+                            parse_status='PENDING',
+                        )
+                        db.add(tender_doc)
+
                     created_tenders.append(tender)
 
                 skip += page_size
